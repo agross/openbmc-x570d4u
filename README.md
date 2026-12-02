@@ -18,6 +18,13 @@ Stock firmware was investigated using the [REA reverse-engineering skill](https:
   changes made using the physical button.
 - BMC-backed IPMI watchdog for host hang recovery. The timer stays disarmed
   until a client configures and starts it.
+- Interactive IPMI Serial over LAN (SOL) with the host's interrupt-driven
+  serial console. The board device tree sets virtual UART IRQ 4 active-high.
+- IPMI chassis status works without querying unsupported front-panel button
+  masks or AC failure status. IPMI Get System GUID returns the host UUID once
+  the BIOS uploads valid Redfish inventory.
+- Remote syslog forwarding uses RFC 5424 timestamps and preserves the
+  configured destination across firmware updates.
 - AMI BIOS compatibility: host-provided BIOS version and inventory, SMBIOS
   import, and the USB network interface used by the BIOS to upload inventory.
 - A distinct firmware version identifies builds with this overlay.
