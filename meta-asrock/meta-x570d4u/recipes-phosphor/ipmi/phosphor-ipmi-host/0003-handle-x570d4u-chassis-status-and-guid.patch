@@ -1,0 +1,258 @@
+Handle chassis status and host GUID on X570D4U
+
+Keep chassis status available without querying unsupported button masks
+or AC failure status. Use the host UUID published from the BIOS Redfish
+inventory and report it as unavailable until that inventory arrives.
+
+Upstream-Status: Inappropriate [X570D4U-specific platform behavior]
+
+diff --git a/apphandler.cpp b/apphandler.cpp
+--- a/apphandler.cpp
++++ b/apphandler.cpp
+@@ -947,24 +947,18 @@
+ auto ipmiAppGetSystemGuid(ipmi::Context::ptr& ctx)
+     -> ipmi::RspType<std::array<uint8_t, 16>>
+ {
+-    static constexpr auto uuidService = "xyz.openbmc_project.Settings";
+-    static constexpr auto uuidObject = "/xyz/openbmc_project/Common/UUID";
++    static constexpr auto uuidService = "xyz.openbmc_project.Inventory.Ami";
++    static constexpr auto uuidObject = "/xyz/openbmc_project/inventory/system";
+     static constexpr auto uuidInterface = "xyz.openbmc_project.Common.UUID";
+     static constexpr auto uuidProperty = "UUID";
+ 
+-    // Read UUID property value from settings object
+-    // UUID is in RFC4122 format Ex: 61a39523-78f2-11e5-9862-e6402cfc3223
+-    std::string rfc4122Uuid{};
+-    boost::system::error_code ec = ipmi::getDbusProperty(
++    // The host UUID becomes available once the BIOS uploads its inventory.
++    std::string rfc4122Uuid;
++    const auto ec = ipmi::getDbusProperty(
+         ctx, uuidService, uuidObject, uuidInterface, uuidProperty, rfc4122Uuid);
+-    if (ec.value())
+-    {
+-        lg2::error("Failed to read System UUID property, "
+-                   "interface: {INTERFACE}, property: {PROPERTY}, "
+-                   "error: {ERROR}",
+-                   "INTERFACE", uuidInterface, "PROPERTY", uuidProperty,
+-                   "ERROR", ec.message());
+-        return ipmi::responseUnspecifiedError();
++    if (ec)
++    {
++        return ipmi::responseCommandNotAvailable();
+     }
+     std::array<uint8_t, 16> uuid;
+     try
+@@ -974,7 +968,7 @@
+     }
+     catch (const InvalidArgument& e)
+     {
+-        lg2::error("Failed in parsing BMC UUID property, "
++        lg2::error("Failed to parse host UUID property, "
+                    "interface: {INTERFACE}, property: {PROPERTY}, "
+                    "value: {VALUE}, error: {ERROR}",
+                    "INTERFACE", uuidInterface, "PROPERTY", uuidProperty,
+diff --git a/chassishandler.cpp b/chassishandler.cpp
+--- a/chassishandler.cpp
++++ b/chassishandler.cpp
+@@ -17,9 +17,6 @@
+ #include <sdbusplus/server/object.hpp>
+ #include <sdbusplus/timer.hpp>
+ #include <settings.hpp>
+-#include <xyz/openbmc_project/Chassis/Buttons/Power/common.hpp>
+-#include <xyz/openbmc_project/Chassis/Buttons/Reset/common.hpp>
+-#include <xyz/openbmc_project/Chassis/Control/Power/common.hpp>
+ #include <xyz/openbmc_project/Chassis/Intrusion/client.hpp>
+ #include <xyz/openbmc_project/Common/error.hpp>
+ #include <xyz/openbmc_project/Control/Boot/Flags/server.hpp>
+@@ -99,10 +96,6 @@
+ static constexpr auto chassisStateRoot = "/xyz/openbmc_project/state";
+ static constexpr auto match = "chassis0";
+ static constexpr uint8_t chassisCapAddrMask = 0xfe;
+-static constexpr const char* powerButtonPath =
+-    "/xyz/openbmc_project/Chassis/Buttons/Power0";
+-static constexpr const char* resetButtonPath =
+-    "/xyz/openbmc_project/Chassis/Buttons/Reset0";
+ 
+ // Phosphor Host State manager
+ namespace State = sdbusplus::server::xyz::openbmc_project::state;
+@@ -129,12 +122,6 @@
+     sdbusplus::common::xyz::openbmc_project::control::power::RestorePolicy;
+ using StatePowerOnHours =
+     sdbusplus::common::xyz::openbmc_project::state::PowerOnHours;
+-using ChassisButtonsPower =
+-    sdbusplus::common::xyz::openbmc_project::chassis::buttons::Power;
+-using ChassisButtonsReset =
+-    sdbusplus::common::xyz::openbmc_project::chassis::buttons::Reset;
+-using ChassisControlPower =
+-    sdbusplus::common::xyz::openbmc_project::chassis::control::Power;
+ using ControlChassisCapabilities =
+     sdbusplus::common::xyz::openbmc_project::control::ChassisCapabilities;
+ using ControlHostNMI =
+@@ -1071,84 +1058,7 @@
+     return std::make_optional(powerGood);
+ }
+ 
+-/*
+- * getACFailStatus
+- * helper function for Get Chassis Status Command
+- * return - bool value for ACFail (false on error)
+- */
+-bool getACFailStatus()
+-{
+-    constexpr const char* powerControlObj =
+-        "/xyz/openbmc_project/Chassis/Control/Power0";
+-    bool acFail = false;
+-    std::shared_ptr<sdbusplus::asio::connection> bus = getSdBus();
+-    try
+-    {
+-        auto service = ipmi::getService(*bus, ChassisControlPower::interface,
+-                                        powerControlObj);
+-
+-        ipmi::Value variant =
+-            ipmi::getDbusProperty(*bus, service, powerControlObj,
+-                                  ChassisControlPower::interface, "PFail");
+-        acFail = std::get<bool>(variant);
+-    }
+-    catch (const std::exception& e)
+-    {
+-        lg2::error(
+-            "Failed to fetch PFail property ({PATH}/{INTERFACE}): {ERROR}",
+-            "PATH", powerControlObj, "INTERFACE",
+-            ChassisControlPower::interface, "ERROR", e);
+-    }
+-    return acFail;
+-}
+ } // namespace power_policy
+-
+-static std::optional<bool> getButtonDisabled(ipmi::Context::ptr& ctx,
+-                                             const std::string& buttonPath,
+-                                             const std::string& buttonIntf)
+-{
+-    bool buttonDisabled = false;
+-    boost::system::error_code ec;
+-    std::string service;
+-    ec = ipmi::getService(ctx, buttonIntf, buttonPath, service);
+-    if (!ec)
+-    {
+-        bool enabled;
+-        ec = ipmi::getDbusProperty(ctx, service, buttonPath, buttonIntf,
+-                                   "Enabled", enabled);
+-        buttonDisabled = !enabled;
+-    }
+-
+-    if (ec)
+-    {
+-        lg2::error("Fail to get button Enabled property ({PATH}): {ERROR}",
+-                   "PATH", buttonPath, "ERROR", ec.message());
+-        return std::nullopt;
+-    }
+-    return std::make_optional(buttonDisabled);
+-}
+-
+-static bool setButtonDisabled(ipmi::Context::ptr& ctx,
+-                              const std::string& buttonPath,
+-                              const std::string& buttonIntf, bool disable)
+-{
+-    std::string service;
+-    boost::system::error_code ec;
+-    ec = ipmi::getService(ctx, buttonIntf, buttonPath, service);
+-    if (!ec)
+-    {
+-        ec = ipmi::setDbusProperty(ctx, service, buttonPath, buttonIntf,
+-                                   "Enabled", !disable);
+-    }
+-    if (ec)
+-    {
+-        lg2::error(
+-            "Fail to set button Enabled property ({SERVICE}:{PATH}): {ERROR}",
+-            "SERVICE", service, "PATH", buttonPath, "ERROR", ec.message());
+-        return false;
+-    }
+-    return true;
+-}
+ 
+ static std::optional<bool> getChassisIntrusionStatus(ipmi::Context::ptr& ctx)
+ {
+@@ -1258,32 +1168,12 @@
+         return ipmi::responseUnspecifiedError();
+     }
+ 
+-    //  Front Panel Button Capabilities and disable/enable status(Optional)
+-    std::optional<bool> powerButtonReading =
+-        getButtonDisabled(ctx, powerButtonPath, ChassisButtonsPower::interface);
+-    // allow disable if the interface is present
+-    bool powerButtonDisableAllow = static_cast<bool>(powerButtonReading);
+-    // default return the button is enabled (not disabled)
+-    bool powerButtonDisabled = false;
+-    if (powerButtonDisableAllow)
+-    {
+-        // return the real value of the button status, if present
+-        powerButtonDisabled = *powerButtonReading;
+-    }
+-
+-    std::optional<bool> resetButtonReading =
+-        getButtonDisabled(ctx, resetButtonPath, ChassisButtonsReset::interface);
+-    // allow disable if the interface is present
+-    bool resetButtonDisableAllow = static_cast<bool>(resetButtonReading);
+-    // default return the button is enabled (not disabled)
+-    bool resetButtonDisabled = false;
+-    if (resetButtonDisableAllow)
+-    {
+-        // return the real value of the button status, if present
+-        resetButtonDisabled = *resetButtonReading;
+-    }
+-
+-    bool powerDownAcFailed = power_policy::getACFailStatus();
++    // The X570D4U has no front-panel button masks or AC failure status.
++    constexpr bool powerButtonDisableAllow = false;
++    constexpr bool powerButtonDisabled = false;
++    constexpr bool resetButtonDisableAllow = false;
++    constexpr bool resetButtonDisabled = false;
++    constexpr bool powerDownAcFailed = false;
+ 
+     bool chassisIntrusionActive = false;
+     std::optional<bool> chassisIntrusionStatus = getChassisIntrusionStatus(ctx);
+@@ -2512,30 +2402,6 @@
+     return ipmi::responseSuccess(power_policy::allSupport, reserved);
+ }
+ 
+-ipmi::RspType<> ipmiSetFrontPanelButtonEnables(
+-    ipmi::Context::ptr ctx, bool disablePowerButton, bool disableResetButton,
+-    bool, bool, uint4_t)
+-{
+-    using namespace chassis::internal;
+-
+-    // set power button Enabled property
+-    bool success =
+-        setButtonDisabled(ctx, powerButtonPath, ChassisButtonsPower::interface,
+-                          disablePowerButton);
+-
+-    // set reset button Enabled property
+-    success &=
+-        setButtonDisabled(ctx, resetButtonPath, ChassisButtonsReset::interface,
+-                          disableResetButton);
+-
+-    if (!success)
+-    {
+-        // not all buttons were successfully set
+-        return ipmi::responseUnspecifiedError();
+-    }
+-    return ipmi::responseSuccess();
+-}
+-
+ void registerNetFnChassisFunctions()
+ {
+     createIdentifyTimer();
+@@ -2544,12 +2410,6 @@
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnChassis,
+                           ipmi::chassis::cmdGetChassisCapabilities,
+                           ipmi::Privilege::User, ipmiGetChassisCap);
+-
+-    // Set Front Panel Button Enables
+-    ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnChassis,
+-                          ipmi::chassis::cmdSetFrontPanelButtonEnables,
+-                          ipmi::Privilege::Admin,
+-                          ipmiSetFrontPanelButtonEnables);
+ 
+     // Set Chassis Capabilities
+     ipmi::registerHandler(ipmi::prioOpenBmcBase, ipmi::netFnChassis,

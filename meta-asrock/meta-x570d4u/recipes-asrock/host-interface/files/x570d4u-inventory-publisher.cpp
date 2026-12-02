@@ -1,4 +1,5 @@
 #include <systemd/sd-bus.h>
+#include <systemd/sd-id128.h>
 
 #include <nlohmann/json.hpp>
 
@@ -15,6 +16,7 @@
 namespace
 {
 constexpr const char* root = "/xyz/openbmc_project/inventory";
+constexpr const char* systemPath = "/xyz/openbmc_project/inventory/system";
 constexpr const char* rfInventory = "/var/lib/x570d4u-bios-uploads/rf-inventory.json";
 constexpr const char* smbiosFile = "/var/lib/x570d4u-bios-uploads/Smbios.dat";
 constexpr const char* service = "xyz.openbmc_project.Inventory.Ami";
@@ -123,6 +125,17 @@ const sd_bus_vtable assetVtable[] = {
     SD_BUS_PROPERTY("SKU", "s", getStringProperty, 0, 0),
     SD_BUS_VTABLE_END};
 const sd_bus_vtable markerVtable[] = {SD_BUS_VTABLE_START(0), SD_BUS_VTABLE_END};
+
+int getSystemUuid(sd_bus*, const char*, const char*, const char*, sd_bus_message* m,
+                  void* userdata, sd_bus_error*)
+{
+    return sd_bus_message_append(m, "s", static_cast<const std::string*>(userdata)->c_str());
+}
+
+const sd_bus_vtable uuidVtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_PROPERTY("UUID", "s", getSystemUuid, 0, SD_BUS_VTABLE_PROPERTY_CONST),
+    SD_BUS_VTABLE_END};
 
 std::string safe(std::string value)
 {
@@ -289,31 +302,49 @@ void findCollections(const nlohmann::json& value, std::vector<Item>& parsed,
     }
 }
 
-bool loadRfInventory(std::vector<Item>& parsed)
+void loadRfInventory(std::vector<Item>& parsed, std::string& systemUuid)
 {
     std::ifstream input(rfInventory, std::ios::binary);
     nlohmann::json inventory = nlohmann::json::parse(input, nullptr, false);
     if (inventory.is_discarded() || !inventory.is_object() ||
         !inventory.contains("Systems") || !inventory.contains("Chassis"))
     {
-        return false;
+        return;
+    }
+
+    const auto& systems = inventory.at("Systems");
+    // The X570D4U BIOS upload can carry a placeholder in SMBIOS Type 1.
+    // The UUID in the Redfish inventory identifies the running host.
+    if (systems.is_array() && systems.size() == 1 && systems.front().is_object())
+    {
+        const auto uuid = systems.front().find("UUID");
+        if (uuid != systems.front().end() && uuid->is_string())
+        {
+            const auto& value = uuid->get_ref<const std::string&>();
+            sd_id128_t id;
+            char canonical[SD_ID128_UUID_STRING_MAX];
+            if (value.size() == sizeof(canonical) - 1 && value.find('\0') == std::string::npos &&
+                sd_id128_from_string(value.c_str(), &id) >= 0 &&
+                !sd_id128_is_null(id) && !sd_id128_is_allf(id))
+            {
+                systemUuid = sd_id128_to_uuid_string(id, canonical);
+            }
+        }
     }
 
     std::set<std::string> paths;
-    findCollections(inventory.at("Systems"), parsed, paths);
+    findCollections(systems, parsed, paths);
     findCollections(inventory.at("Chassis"), parsed, paths);
     const std::string board = label(inventory.at("Chassis"), {"Model", "Name", "PartNumber", "Id"});
     if (!board.empty())
     {
         add(parsed, paths, Kind::chassis, "chassis", board);
     }
-    return !parsed.empty();
 }
 
-bool load(std::vector<Item>& parsed, bool& fromRfInventory)
+void load(std::vector<Item>& parsed, std::string& systemUuid)
 {
-    parsed.clear();
-    fromRfInventory = loadRfInventory(parsed);
+    loadRfInventory(parsed, systemUuid);
     if (std::filesystem::exists(smbiosFile))
     {
         std::erase_if(parsed, [](const Item& item) {
@@ -321,7 +352,6 @@ bool load(std::vector<Item>& parsed, bool& fromRfInventory)
                    item.kind == Kind::chassis;
         });
     }
-    return !parsed.empty();
 }
 
 const char* interfaceFor(Kind kind)
@@ -345,15 +375,14 @@ const char* interfaceFor(Kind kind)
 
 int main()
 {
-    bool fromRfInventory = false;
-    load(items, fromRfInventory);
+    std::error_code timestampError;
+    const auto rfTimestamp = std::filesystem::last_write_time(rfInventory, timestampError);
+    const bool hadRfInventory = !timestampError;
+    std::string systemUuid;
+    load(items, systemUuid);
     items.push_back({std::string(root) + "/bmc/ASPEED_AST2500", "ASPEED AST2500", Kind::bmc,
                      {{"Manufacturer", "ASPEED Technology"}, {"PartNumber", "AST2500"},
                       {"Model", "AST2500"}}});
-    std::error_code timestampError;
-    std::filesystem::file_time_type rfTimestamp =
-        std::filesystem::last_write_time(rfInventory, timestampError);
-    const bool hadRfInventory = !timestampError;
     std::error_code smbiosError;
     const auto smbiosTimestamp = std::filesystem::last_write_time(smbiosFile, smbiosError);
     const bool hadSmbios = !smbiosError;
@@ -364,6 +393,15 @@ int main()
         sd_bus_request_name(bus, service, 0) < 0)
     {
         return 1;
+    }
+    if (!systemUuid.empty())
+    {
+        if (sd_bus_add_object_vtable(bus, nullptr, systemPath,
+                                     "xyz.openbmc_project.Common.UUID", uuidVtable, &systemUuid) < 0)
+        {
+            return 1;
+        }
+        sd_bus_emit_object_added(bus, systemPath);
     }
     for (Item& item : items)
     {
@@ -388,13 +426,12 @@ int main()
         std::error_code currentError;
         const std::filesystem::file_time_type current =
             std::filesystem::last_write_time(rfInventory, currentError);
+        const bool hasRfInventory = !currentError;
         std::error_code smbiosCurrentError;
         const auto smbiosCurrent = std::filesystem::last_write_time(smbiosFile, smbiosCurrentError);
         if ((!smbiosCurrentError &&
              (!hadSmbios || smbiosCurrent != smbiosTimestamp)) ||
-            (!fromRfInventory && !currentError &&
-             (!hadRfInventory || current != rfTimestamp)) ||
-            (fromRfInventory && !currentError && current != rfTimestamp))
+            hasRfInventory != hadRfInventory || (hasRfInventory && current != rfTimestamp))
         {
             return 0;
         }
