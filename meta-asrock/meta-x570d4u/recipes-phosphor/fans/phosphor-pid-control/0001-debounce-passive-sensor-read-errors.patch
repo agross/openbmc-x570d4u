@@ -1,0 +1,165 @@
+Subject: [PATCH] Allow passive sensor read errors to recover
+
+Keep the last valid value for up to ten seconds during non-finite
+readings or loss of functional status. Use one timer for both signals
+so either order of notification yields the same grace period. A valid
+reading and functional status clear the error.
+
+Upstream-Status: Inappropriate [X570D4U fan policy]
+
+diff --git a/dbus/dbuspassive.cpp b/dbus/dbuspassive.cpp
+index cb89556..a676c36 100644
+--- a/dbus/dbuspassive.cpp
++++ b/dbus/dbuspassive.cpp
+@@ -229,19 +229,6 @@ bool DbusPassive::getFailed(void) const
+         return false;
+     }
+ 
+-    // If a reading has came in,
+-    // but its value bad in some way (determined by sensor type),
+-    // indicate this sensor has failed,
+-    // until another value comes in that is no longer bad.
+-    // This is different from the overall _failed flag,
+-    // which is set and cleared by other causes.
+-    if (_badReading)
+-    {
+-        outputFailsafeLogWithSensor(_id, true, _id,
+-                                    "The sensor has bad readings.");
+-        return true;
+-    }
+-
+     // If a reading has came in, and it is not a bad reading,
+     // but it indicates there is no more thermal margin left,
+     // that is bad, something is wrong with the PID loops,
+@@ -260,6 +247,27 @@ bool DbusPassive::getFailed(void) const
+         return true;
+     }
+ 
++    // Keep using the last valid value during a brief read error.
++    constexpr std::chrono::seconds readErrorGrace{10};
++    if (_hasValidReading && _readErrorSince &&
++        std::chrono::steady_clock::now() - *_readErrorSince < readErrorGrace)
++    {
++        return false;
++    }
++
++    // If a reading has came in,
++    // but its value bad in some way (determined by sensor type),
++    // indicate this sensor has failed,
++    // until another value comes in that is no longer bad.
++    // This is different from the overall _failed flag,
++    // which is set and cleared by other causes.
++    if (_badReading)
++    {
++        outputFailsafeLogWithSensor(_id, true, _id,
++                                    "The sensor has bad readings.");
++        return true;
++    }
++
+     if (!_available)
+     {
+         outputFailsafeLogWithSensor(_id, true, _id,
+@@ -285,10 +293,6 @@ std::string DbusPassive::getFailReason(void) const
+     {
+         return "Sensor D-Bus object missing";
+     }
+-    if (_badReading)
+-    {
+-        return "Sensor reading bad";
+-    }
+     if (_marginHot)
+     {
+         return "Margin hot";
+@@ -297,6 +301,10 @@ std::string DbusPassive::getFailReason(void) const
+     {
+         return "Sensor threshold asserted";
+     }
++    if (_badReading)
++    {
++        return "Sensor reading bad";
++    }
+     if (!_available)
+     {
+         return "Sensor unavailable";
+@@ -316,6 +324,7 @@ void DbusPassive::setFailed(bool value)
+ void DbusPassive::setFunctional(bool value)
+ {
+     _functional = value;
++    updateReadError();
+ }
+ 
+ void DbusPassive::setAvailable(bool value)
+@@ -366,25 +375,32 @@ double DbusPassive::getMin(void)
+     return _min;
+ }
+ 
++void DbusPassive::updateReadError()
++{
++    if (!_badReading && _functional)
++    {
++        _readErrorSince.reset();
++    }
++    else if (!_readErrorSince)
++    {
++        _readErrorSince = std::chrono::steady_clock::now();
++    }
++}
++
+ void DbusPassive::updateValue(double value, bool force)
+ {
+-    _badReading = false;
+-    _available = true;
++    _badReading = !std::isfinite(value);
++    _available = !_badReading;
++    updateReadError();
+ 
+     // Do not let a NAN, or other floating-point oddity, be used to update
+     // the value, as that indicates the sensor has no valid reading.
+-    if (!(std::isfinite(value)))
++    if (_badReading && !force)
+     {
+-        _badReading = true;
+-        _available = false;
+-
+-        // Do not continue with a bad reading, unless caller forcing
+-        if (!force)
+-        {
+-            return;
+-        }
++        return;
+     }
+ 
++    _hasValidReading = !_badReading;
+     value *= std::pow(10.0, _scale);
+ 
+     auto unscaled = value;
+diff --git a/dbus/dbuspassive.hpp b/dbus/dbuspassive.hpp
+index 5a3c745..b40de48 100644
+--- a/dbus/dbuspassive.hpp
++++ b/dbus/dbuspassive.hpp
+@@ -16,6 +16,7 @@
+ #include <cstdint>
+ #include <memory>
+ #include <mutex>
++#include <optional>
+ #include <string>
+ 
+ namespace pid_control
+@@ -69,6 +70,8 @@ class DbusPassive : public ReadInterface
+     void initFromSettings(const SensorProperties& settings, bool failed);
+ 
+   private:
++    void updateReadError();
++
+     sdbusplus::match _signal;
+     int64_t _scale;
+     std::string _id; // for debug identification
+@@ -88,6 +91,8 @@ class DbusPassive : public ReadInterface
+     bool _typeMargin = false;
+     bool _typeFan = false;
+     bool _badReading = false;
++    bool _hasValidReading = false;
++    std::optional<std::chrono::steady_clock::time_point> _readErrorSince;
+     bool _marginHot = false;
+     bool _objectMissing = false;
+ 

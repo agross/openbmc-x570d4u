@@ -1,5 +1,5 @@
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
-SRC_URI += "file://x570d4u.conf"
+SRC_URI += "file://x570d4u.conf file://0001-debounce-passive-sensor-read-errors.patch"
 PACKAGECONFIG:append = " offline-failsafe handle-missing-object-paths"
 
 do_install:append() {

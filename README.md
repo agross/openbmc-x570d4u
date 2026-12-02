@@ -13,7 +13,7 @@ Stock firmware was investigated using the [REA reverse-engineering skill](https:
   including when the host is off. An unpopulated fan can report unavailable.
 - Corrected FAN4–FAN6 tachometer channels and PWM names matching the physical
   headers. A configurable fan controller supports temperature curves, fixed
-  duties, and full-speed fallback if temperature readings fail.
+  duties, and full-speed fallback when a sensor read error lasts 10 seconds.
 - UID LED control through the standard OpenBMC identify interface, including
   changes made using the physical button.
 - BMC-backed IPMI watchdog for host hang recovery. The timer stays disarmed

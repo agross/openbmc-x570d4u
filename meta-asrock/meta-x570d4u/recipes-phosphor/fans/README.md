@@ -27,8 +27,12 @@ FAN5 is uninstalled and has no controller or PWM connector. Header mapping is
 described in the [kernel recipe](../../recipes-kernel/linux/README.md).
 These duties are specific to the original fan configuration.
 
-Each zone has a 100% failsafe. Missing or unavailable CPU temperature drives
-the CPU fans to full speed, including when the host is off. Entity Manager
+Each zone has a 100% failsafe. When a D-Bus sensor with a valid prior reading
+reports an invalid value or becomes nonfunctional, swampd uses its last valid
+reading for up to 10 seconds. If the read error persists, the affected zone
+goes to full speed. A valid reading and functional status reset the timer.
+Missing sensors, explicit unavailability without a usable reading, and
+critical threshold alarms can trigger failsafe immediately. Entity Manager
 configuration enables swampd to rebuild its controllers when sensors appear or
 vanish.
 
@@ -63,6 +67,6 @@ unchanged device does not cause restarts. CPU temperature comes from D-Bus;
 the former direct-hwmon `CPUTIN` fallback is replaced by failsafe output.
 
 Before deploying a changed policy, verify the physical PWM mapping, normal
-steps and fixed duties, missing/reappearing CPU sensor, host power cycle,
-and full-speed output on service stop/restart. A build does not verify these
-hardware behaviors.
+steps and fixed duties, short and sustained read errors, missing/reappearing
+CPU sensor, host power cycle, and full-speed output on service stop/restart.
+A build does not verify these hardware behaviors.
