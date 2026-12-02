@@ -1,0 +1,51 @@
+Subject: [PATCH] Show host power-on hours in the overview
+
+Upstream-Status: Inappropriate [X570D4U Redfish extension]
+
+diff --git a/src/locales/en-US.json b/src/locales/en-US.json
+index 7b0515e..555d9e1 100644
+--- a/src/locales/en-US.json
++++ b/src/locales/en-US.json
+@@ -650,6 +650,7 @@
+         "serialNumber": "Serial number",
+         "serverInformation": "Server information",
+         "serverManufacturer": "Server manufacturer",
++        "powerOnHours": "Power-on hours",
+         "solConsole": "@:appNavigation.serialOverLan",
+         "statusInformation": "Status information",
+         "systemIdentifyLed": "System identify LED",
+diff --git a/src/store/modules/HardwareStatus/SystemStore.js b/src/store/modules/HardwareStatus/SystemStore.js
+index 9fda7a2..be2be19 100644
+--- a/src/store/modules/HardwareStatus/SystemStore.js
++++ b/src/store/modules/HardwareStatus/SystemStore.js
+@@ -25,6 +25,7 @@ const SystemStore = {
+       system.model = data.Model;
+       system.processorSummaryCount = data.ProcessorSummary?.Count;
+       system.processorSummaryCoreCount = data.ProcessorSummary?.CoreCount;
++      system.powerOnHours = data.Oem?.OpenBmc?.PowerOnHours;
+       system.powerState = data.PowerState;
+       system.serialNumber = data.SerialNumber;
+       system.serialConsoleEnabled = data.SerialConsole?.ServiceEnabled;
+diff --git a/src/views/Overview/OverviewServer.vue b/src/views/Overview/OverviewServer.vue
+index 2dd4b3e..1889c87 100644
+--- a/src/views/Overview/OverviewServer.vue
++++ b/src/views/Overview/OverviewServer.vue
+@@ -23,6 +23,8 @@
+         <dl>
+           <dt>{{ $t('pageOverview.serverManufacturer') }}</dt>
+           <dd>{{ dataFormatter(serverManufacturer) }}</dd>
++          <dt>{{ $t('pageOverview.powerOnHours') }}</dt>
++          <dd>{{ dataFormatter(serverPowerOnHours) }}</dd>
+         </dl>
+       </b-col>
+     </b-row>
+@@ -71,6 +73,9 @@ export default {
+       serverManufacturer() {
+         return this.server?.manufacturer;
+       },
++      serverPowerOnHours() {
++        return this.server?.powerOnHours;
++      },
+     }),
+   },
+   created() {

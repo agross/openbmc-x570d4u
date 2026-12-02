@@ -23,6 +23,12 @@ Stock firmware was investigated using the [REA reverse-engineering skill](https:
 - IPMI chassis status works without querying unsupported front-panel button
   masks or AC failure status. IPMI Get System GUID returns the host UUID once
   the BIOS uploads valid Redfish inventory.
+- The Overview page shows accumulated host power-on hours. The BMC also
+  reports the same counter through IPMI `chassis poh` and Redfish
+  `Oem.OpenBmc.PowerOnHours` on the ComputerSystem resource. The count starts
+  at zero on first use and retains completed hours across BMC reboots and
+  firmware updates that preserve settings. See the
+  [stock counter findings](reverse-engineering/stock-3.09.00/power-on-hours-findings.md).
 - Remote syslog forwarding uses RFC 5424 timestamps and preserves the
   configured destination across firmware updates.
 - AMI BIOS compatibility: host-provided BIOS version and inventory, SMBIOS

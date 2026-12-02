@@ -68,6 +68,12 @@ Stock firmware runs the standard IPMI timer on the BMC and dispatches expiration
 to its chassis controller. The separate ASRock hardware watchdog is outside that
 path. See [watchdog findings](watchdog-findings.md).
 
+## Host power-on hours: stock reporting path recovered
+
+The dashboard's Up Time card reads the BMC's IPMI chassis power-on-hours
+counter. Static inspection of BIOS L1.79C did not identify a corresponding
+display or direct reader. See [power-on-hours findings](power-on-hours-findings.md).
+
 ## Next implementation scope
 
 1. Add four named JC42 DIMM temperature sensors, then verify their values, availability, web display and IPMI/exporter exposure.

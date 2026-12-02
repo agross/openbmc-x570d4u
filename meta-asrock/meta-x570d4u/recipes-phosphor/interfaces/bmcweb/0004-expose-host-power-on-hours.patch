@@ -1,0 +1,78 @@
+Subject: [PATCH] Expose host power-on hours on the Redfish system
+
+Upstream-Status: Inappropriate [X570D4U settings integration]
+
+diff --git a/redfish-core/lib/systems.hpp b/redfish-core/lib/systems.hpp
+index 60ffa5e..e071c13 100644
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3069,6 +3069,26 @@ inline void afterPortRequest(
+  *
+  * @return None
+  */
++inline void getHostPowerOnHours(
++    const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
++{
++    dbus::utility::getProperty<uint32_t>(
++        "xyz.openbmc_project.Settings", "/xyz/openbmc_project/state/chassis0",
++        "xyz.openbmc_project.State.PowerOnHours", "POHCounter",
++        [asyncResp](const boost::system::error_code& ec, uint32_t hours) {
++            if (ec)
++            {
++                BMCWEB_LOG_DEBUG("Unable to read host power-on hours: {}", ec);
++                return;
++            }
++
++            nlohmann::json& oem =
++                asyncResp->res.jsonValue["Oem"]["OpenBmc"];
++            oem["@odata.type"] = "#OpenBMCComputerSystem.v1_0_0.OpenBmc";
++            oem["PowerOnHours"] = hours;
++        });
++}
++
+ inline void processComputerSystemGet(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const std::string& systemName, const uint64_t computerSystemIndex)
+@@ -3179,6 +3199,7 @@ inline void processComputerSystemGet(
+     if constexpr (!BMCWEB_EXPERIMENTAL_REDFISH_MULTI_COMPUTER_SYSTEM)
+     {
+         getComputerSystem(asyncResp);
++        getHostPowerOnHours(asyncResp);
+         // Todo: chassis matching could be handled by patch
+         // https://gerrit.openbmc.org/c/openbmc/bmcweb/+/60793
+         getMainChassisId(
+diff --git a/redfish-core/schema/oem/openbmc/csdl/OpenBMCComputerSystem_v1.xml b/redfish-core/schema/oem/openbmc/csdl/OpenBMCComputerSystem_v1.xml
+index 7c8fb95..e9ad595 100644
+--- a/redfish-core/schema/oem/openbmc/csdl/OpenBMCComputerSystem_v1.xml
++++ b/redfish-core/schema/oem/openbmc/csdl/OpenBMCComputerSystem_v1.xml
+@@ -35,6 +35,10 @@
+       <ComplexType Name="OpenBmc" BaseType="Resource.OemObject">
+         <Annotation Term="OData.AdditionalProperties" Bool="true"/>
+         <Annotation Term="OData.Description" String="Oem properties for OpenBmc."/>
++        <Property Name="PowerOnHours" Type="Edm.Int64" Nullable="false">
++          <Annotation Term="OData.Permissions" EnumMember="OData.Permission/Read"/>
++          <Annotation Term="OData.Description" String="Accumulated whole hours for which the host has been powered on."/>
++        </Property>
+         <Annotation Term="Redfish.DynamicPropertyPatterns">
+           <Collection>
+             <NavigationProperty Type="OpenBMCComputerSystem.FirmwareProvisioning">
+diff --git a/redfish-core/schema/oem/openbmc/json-schema/OpenBMCComputerSystem.v1_0_0.json b/redfish-core/schema/oem/openbmc/json-schema/OpenBMCComputerSystem.v1_0_0.json
+index 9c005aa..e32783a 100644
+--- a/redfish-core/schema/oem/openbmc/json-schema/OpenBMCComputerSystem.v1_0_0.json
++++ b/redfish-core/schema/oem/openbmc/json-schema/OpenBMCComputerSystem.v1_0_0.json
+@@ -103,7 +103,14 @@
+                     ]
+                 }
+             },
+-            "properties": {},
++            "properties": {
++                "PowerOnHours": {
++                    "description": "Accumulated whole hours for which the host has been powered on.",
++                    "minimum": 0,
++                    "readonly": true,
++                    "type": "integer"
++                }
++            },
+             "type": "object"
+         }
+     },
