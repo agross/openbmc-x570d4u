@@ -29,7 +29,7 @@ These duties are specific to the original fan configuration.
 
 Each zone has a 100% failsafe. When a D-Bus sensor with a valid prior reading
 reports an invalid value or becomes nonfunctional, swampd uses its last valid
-reading for up to 10 seconds. If the read error persists, the affected zone
+reading for up to 30 seconds. If the read error persists, the affected zone
 goes to full speed. A valid reading and functional status reset the timer.
 Missing sensors, explicit unavailability without a usable reading, and
 critical threshold alarms can trigger failsafe immediately. Entity Manager

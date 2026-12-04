@@ -1,6 +1,6 @@
 Subject: [PATCH] Allow passive sensor read errors to recover
 
-Keep the last valid value for up to ten seconds during non-finite
+Keep the last valid value for up to 30 seconds during non-finite
 readings or loss of functional status. Use one timer for both signals
 so either order of notification yields the same grace period. A valid
 reading and functional status clear the error.
@@ -8,7 +8,7 @@ reading and functional status clear the error.
 Upstream-Status: Inappropriate [X570D4U fan policy]
 
 diff --git a/dbus/dbuspassive.cpp b/dbus/dbuspassive.cpp
-index cb89556..a676c36 100644
+index cb89556..7c34139 100644
 --- a/dbus/dbuspassive.cpp
 +++ b/dbus/dbuspassive.cpp
 @@ -229,19 +229,6 @@ bool DbusPassive::getFailed(void) const
@@ -36,7 +36,7 @@ index cb89556..a676c36 100644
      }
  
 +    // Keep using the last valid value during a brief read error.
-+    constexpr std::chrono::seconds readErrorGrace{10};
++    constexpr std::chrono::seconds readErrorGrace{30};
 +    if (_hasValidReading && _readErrorSince &&
 +        std::chrono::steady_clock::now() - *_readErrorSince < readErrorGrace)
 +    {
